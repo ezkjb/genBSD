@@ -1,0 +1,64 @@
+include MINIMAL
+ident GENBSD
+
+nomakeoptions DEBUG
+nomakeoptions WITH_CTF
+
+nooptions NUMA
+nooptions KDB
+nooptions KDB_TRACE
+nooptions DDB
+nooptions GDB
+nooptions KDTRACE_FRAME
+nooptions KDTRACE_HOOKS
+nooptions DDB_CTF
+nooptions INVARIANTS
+nooptions WITNESS
+nooptions HWPMC_HOOKS
+nooptions KTRACE
+nooptions AUDIT
+nooptions COMPAT_FREEBSD4
+nooptions COMPAT_FREEBSD5
+nooptions COMPAT_FREEBSD6
+nooptions COMPAT_FREEBSD7
+nooptions COMPAT_FREEBSD9
+nooptions COMPAT_FREEBSD10
+nooptions COMPAT_FREEBSD11
+nooptions COMPAT_FREEBSD12
+nooptions COMPAT_FREEBSD13
+nooptions QUOTA
+nooptions UFS_ACL
+nooptions UFS_GJOURNAL
+nooptions MAC
+nooptions MD_ROOT
+nooptions XENHVM
+nooptions SC_PIXEL_MODE
+
+nodevice sc
+nodevice vga
+nodevice splash
+nodevice agp
+nodevice xenefi
+nodevice xenpci
+nodevice xentimer
+
+options FFS
+options TMPFS
+options CD9660
+options MSDOSFS
+options SYSVSHM
+options SYSVMSG
+options SYSVSEM
+
+device ata
+device iflib
+device em
+device usb
+device hid
+device uhci
+device ohci
+device ehci
+device xhci
+device ukbd
+device ums
+device umass

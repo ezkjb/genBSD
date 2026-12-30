@@ -1,0 +1,166 @@
+#!/bin/sh
+set -e
+
+CHROOT=${1:-/mnt}
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
+
+mkdir -p "$CHROOT/boot/lua"
+if [ -f /boot/lua/gfx-genbsd.lua ]; then
+	cp /boot/lua/gfx-genbsd.lua "$CHROOT/boot/lua/gfx-genbsd.lua"
+fi
+
+cat << 'EOF' >> "$CHROOT/boot/loader.conf"
+loader_brand="genbsd"
+loader_logo="none"
+loader_menu_title="Welcome to genBSD"
+EOF
+
+printf 'genBSD 14.5\n' > "$CHROOT/etc/motd.template"
+printf 'genBSD 14.5\n' > "$CHROOT/etc/motd"
+
+rm -f "$CHROOT/etc/os-release"
+cat << 'EOF' > "$CHROOT/etc/os-release"
+NAME="genBSD"
+VERSION="14.5-RELEASE"
+VERSION_ID="14.5"
+ID=genbsd
+ID_LIKE=freebsd
+PRETTY_NAME="genBSD 14.5"
+EOF
+
+sed -i '' 's/im=\\r\\n%s\//im=\\r\\ngenBSD\//' "$CHROOT/etc/gettytab"
+sed -i '' -E '/^ttyv[2-7][[:space:]]/s/[[:space:]]on(ifexists)?([[:space:]]|$)/ off\2/' "$CHROOT/etc/ttys"
+
+sysrc -R "$CHROOT" \
+	osrelease_enable="NO" \
+	sendmail_enable="NONE" \
+	syslogd_flags="-ss" \
+	clear_tmp_enable="YES" >/dev/null
+
+exec 3>&1
+WM=$(bsddialog --backtitle "genBSD Installer" --title "Desktop Environment" \
+	--default-item "cwm" --no-cancel --menu \
+	"Choose a window manager for genBSD:" 0 0 0 \
+	"cwm" "Minimal stacking WM + st + dmenu" \
+	"dwm" "Dynamic tiling WM + st + dmenu" \
+	"openbox" "Lightweight floating WM + st + dmenu" \
+	"i3" "Tiling WM + st + dmenu" \
+	"none" "Console only (no Xorg)" \
+	2>&1 1>&3) || WM="none"
+
+GPU="none"
+if [ "$WM" != "none" ]; then
+	GPU=$(bsddialog --backtitle "genBSD Installer" --title "Graphics Driver" \
+		--default-item "generic" --no-cancel --menu \
+		"Choose graphics driver:" 0 0 0 \
+		"intel" "Intel GPU (drm-kmod / i915kms)" \
+		"amd" "AMD GPU (drm-kmod / amdgpu)" \
+		"generic" "VM or generic framebuffer (vesa + scfb)" \
+		2>&1 1>&3) || GPU="generic"
+fi
+
+EXTRAS=$(bsddialog --backtitle "genBSD Installer" --title "Optional Extras" \
+	--separate-output --checklist \
+	"Select optional packages and drivers:" 0 0 0 \
+	"audio" "HD Audio driver (snd_hda)" off \
+	"wine" "Wine Windows compatibility layer" off \
+	"firefox" "Firefox web browser" off \
+	2>&1 1>&3) || EXTRAS=""
+exec 3>&-
+
+PKGS=""
+if [ "$WM" != "none" ]; then
+	PKGS="xorg-minimal xinit xf86-input-libinput xf86-video-vesa xf86-video-scfb sterm dmenu hsetroot setxkbmap dejavu $WM"
+fi
+
+case "$GPU" in
+	intel)
+		PKGS="$PKGS drm-kmod"
+		sysrc -R "$CHROOT" kld_list+="i915kms"
+		;;
+	amd)
+		PKGS="$PKGS drm-kmod"
+		sysrc -R "$CHROOT" kld_list+="amdgpu"
+		;;
+esac
+
+for extra in $EXTRAS; do
+	case "$extra" in
+		audio)
+			sysrc -R "$CHROOT" kld_list+="snd_hda"
+			;;
+		wine)
+			PKGS="$PKGS wine"
+			;;
+		firefox)
+			PKGS="$PKGS firefox"
+			;;
+	esac
+done
+
+if [ -n "$PKGS" ]; then
+	clear
+	if [ -f /etc/resolv.conf ] && [ ! -s "$CHROOT/etc/resolv.conf" ]; then
+		cp /etc/resolv.conf "$CHROOT/etc/resolv.conf"
+	fi
+	if ! route -n get default >/dev/null 2>&1; then
+		iface=$(ifconfig -l | tr ' ' '\n' | grep -Ev '^(lo|pflog|pfsync|enc|tun|tap|bridge|epair|gif|gre|wg)' | head -n 1)
+		if [ -n "$iface" ]; then
+			ifconfig "$iface" up
+			dhclient "$iface" || true
+			if [ -f /etc/resolv.conf ]; then
+				cp /etc/resolv.conf "$CHROOT/etc/resolv.conf"
+			fi
+		fi
+	fi
+	if chroot "$CHROOT" env PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin ASSUME_ALWAYS_YES=yes pkg bootstrap && \
+		chroot "$CHROOT" env PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin ASSUME_ALWAYS_YES=yes pkg install -y $PKGS
+	then
+		chroot "$CHROOT" env PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin pkg clean -ay || true
+	else
+		bsddialog --backtitle "genBSD Installer" --title "Package Install Skipped" \
+			--msgbox "Could not install packages (check network). Base genBSD is still installed and bootable." 0 0
+	fi
+fi
+
+KMAP=$(sysrc -R "$CHROOT" -n keymap 2>/dev/null || true)
+XKB=$(printf '%s' "$KMAP" | sed -E 's/\..*$//; s/_.*$//')
+case "$XKB" in
+	uk) XKB="gb" ;;
+esac
+
+case "$WM" in
+	cwm) WM_EXEC="cwm" ;;
+	dwm) WM_EXEC="dwm" ;;
+	openbox) WM_EXEC="openbox-session" ;;
+	i3) WM_EXEC="i3" ;;
+	*) WM_EXEC="" ;;
+esac
+
+USERS=$(awk -F: '$3 >= 1000 && $3 < 65000 { print $1 }' "$CHROOT/etc/passwd")
+for u in $USERS; do
+	chroot "$CHROOT" pw groupmod video -m "$u" 2>/dev/null || true
+	chroot "$CHROOT" pw groupmod operator -m "$u" 2>/dev/null || true
+	uhome=$(awk -F: -v user="$u" '$1 == user { print $6 }' "$CHROOT/etc/passwd")
+	if [ -n "$WM_EXEC" ] && [ -n "$uhome" ] && [ -d "$CHROOT$uhome" ]; then
+		if [ -n "$XKB" ]; then
+			printf '#!/bin/sh\nsetxkbmap %s\nhsetroot -solid "#16191d"\nexec %s\n' "$XKB" "$WM_EXEC" > "$CHROOT$uhome/.xinitrc"
+		else
+			printf '#!/bin/sh\nhsetroot -solid "#16191d"\nexec %s\n' "$WM_EXEC" > "$CHROOT$uhome/.xinitrc"
+		fi
+		chmod 755 "$CHROOT$uhome/.xinitrc"
+		if [ "$WM" = "cwm" ]; then
+			cat << 'EOF' > "$CHROOT$uhome/.cwmrc"
+gap 4 4 4 4
+borderwidth 2
+color activeborder "#8ab4f8"
+color inactiveborder "#30343a"
+bind-key 4-Return st
+bind-key 4-d dmenu_run
+bind-key 4-q window-delete
+EOF
+		fi
+		ugid=$(awk -F: -v user="$u" '$1 == user { print $3 ":" $4 }' "$CHROOT/etc/passwd")
+		chown -R "$ugid" "$CHROOT$uhome"
+	fi
+done
