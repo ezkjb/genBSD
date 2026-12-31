@@ -56,38 +56,63 @@ if [ "$WM" != "none" ]; then
 		"intel" "Intel GPU (drm-kmod / i915kms)" \
 		"amd" "AMD GPU (drm-kmod / amdgpu)" \
 		"generic" "VM or generic framebuffer (vesa + scfb)" \
+		"generic-noglx" "Low-RAM framebuffer (vesa + scfb, no GLX)" \
 		2>&1 1>&3) || GPU="generic"
 fi
 
-EXTRAS=$(bsddialog --backtitle "genBSD Installer" --title "Optional Extras" \
-	--separate-output --checklist \
-	"Select optional packages and drivers:" 0 0 0 \
-	"audio" "HD Audio driver (snd_hda)" off \
-	"wine" "Wine Windows compatibility layer" off \
-	"firefox" "Firefox web browser" off \
-	2>&1 1>&3) || EXTRAS=""
+if [ "$(uname -m)" = "amd64" ]; then
+	EXTRAS=$(bsddialog --backtitle "genBSD Installer" --title "Optional Extras" \
+		--separate-output --checklist \
+		"Select optional packages and drivers:" 0 0 0 \
+		"audio" "HD Audio driver (snd_hda)" off \
+		"bhyve" "bhyve virtualization (vm-bhyve + UEFI firmware)" off \
+		"wine" "Wine Windows compatibility layer" off \
+		"firefox" "Firefox web browser" off \
+		2>&1 1>&3) || EXTRAS=""
+else
+	EXTRAS=$(bsddialog --backtitle "genBSD Installer" --title "Optional Extras" \
+		--separate-output --checklist \
+		"Select optional packages and drivers:" 0 0 0 \
+		"audio" "HD Audio driver (snd_hda)" off \
+		"wine" "Wine Windows compatibility layer" off \
+		"firefox" "Firefox web browser" off \
+		2>&1 1>&3) || EXTRAS=""
+fi
 exec 3>&-
 
 PKGS=""
 if [ "$WM" != "none" ]; then
-	PKGS="xorg-minimal xinit xf86-input-libinput xf86-video-vesa xf86-video-scfb sterm dmenu hsetroot setxkbmap dejavu $WM"
+	PKGS="xorg-minimal xinit xrandr xf86-input-libinput xf86-video-vesa xf86-video-scfb sterm dmenu hsetroot setxkbmap dejavu $WM"
 fi
 
 case "$GPU" in
 	intel)
 		PKGS="$PKGS drm-kmod"
-		sysrc -R "$CHROOT" kld_list+="i915kms"
+		sysrc -R "$CHROOT" kld_list+="i915kms" >/dev/null
 		;;
 	amd)
 		PKGS="$PKGS drm-kmod"
-		sysrc -R "$CHROOT" kld_list+="amdgpu"
+		sysrc -R "$CHROOT" kld_list+="amdgpu" >/dev/null
+		;;
+	generic-noglx)
+		mkdir -p "$CHROOT/usr/local/etc/X11/xorg.conf.d"
+		cat << 'EOF' > "$CHROOT/usr/local/etc/X11/xorg.conf.d/10-noglx.conf"
+Section "Module"
+	Disable "glx"
+	Disable "glamoregl"
+EndSection
+EOF
 		;;
 esac
 
 for extra in $EXTRAS; do
 	case "$extra" in
 		audio)
-			sysrc -R "$CHROOT" kld_list+="snd_hda"
+			sysrc -R "$CHROOT" kld_list+="snd_hda" >/dev/null
+			;;
+		bhyve)
+			PKGS="$PKGS vm-bhyve bhyve-firmware"
+			sysrc -R "$CHROOT" kld_list+="vmm" kld_list+="nmdm" kld_list+="if_bridge" kld_list+="if_tuntap" >/dev/null
 			;;
 		wine)
 			PKGS="$PKGS wine"
